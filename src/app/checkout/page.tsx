@@ -32,18 +32,64 @@ export default function CheckoutPage() {
     country: 'France',
   });
 
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
+  const [discountAmount, setDiscountAmount] = useState(0);
+  const [freeShipping, setFreeShipping] = useState(false);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [promoLoading, setPromoLoading] = useState(false);
+
   const totalPrice = getTotalPrice();
-  
-  // Calcul des frais de livraison
-  const calculateShippingCost = () => {
-    if (customerInfo.country === 'France') {
-      return totalPrice >= 35 ? 0 : 3;
+
+  // Affichage uniquement : le serveur recalcule le montant réel au paiement
+  const discounted = Math.max(0, totalPrice - discountAmount);
+  const shippingCost = freeShipping
+    ? 0
+    : customerInfo.country === 'France' ? (discounted >= 35 ? 0 : 3) : 10;
+  const grandTotal = discounted + shippingCost;
+
+  const cartPayload = () =>
+    items.map(item => ({ bookId: item.book.id, quantity: item.quantity }));
+
+  const applyPromo = async () => {
+    if (!promoInput.trim()) return;
+    setPromoLoading(true);
+    setPromoError(null);
+    try {
+      const res = await fetch('/api/validate-promo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: cartPayload(),
+          country: customerInfo.country,
+          promoCode: promoInput,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAppliedPromo(null);
+        setDiscountAmount(0);
+        setFreeShipping(false);
+        setPromoError(data.error || 'Code promo invalide.');
+      } else {
+        setAppliedPromo(data.promoCode);
+        setDiscountAmount(data.discountAmount);
+        setFreeShipping(!!data.freeShipping);
+      }
+    } catch {
+      setPromoError('Impossible de vérifier le code. Réessayez.');
+    } finally {
+      setPromoLoading(false);
     }
-    return 10;
   };
-  
-  const shippingCost = calculateShippingCost();
-  const grandTotal = totalPrice + shippingCost;
+
+  const removePromo = () => {
+    setAppliedPromo(null);
+    setDiscountAmount(0);
+    setFreeShipping(false);
+    setPromoInput('');
+    setPromoError(null);
+  };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -63,14 +109,9 @@ export default function CheckoutPage() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          items: items.map(item => ({
-            name: item.book.title,
-            quantity: item.quantity,
-            price: item.book.price,
-          })),
+          items: cartPayload(),
           customerInfo,
-          totalAmount: grandTotal,
-          shippingCost,
+          promoCode: appliedPromo ?? undefined,
         }),
       });
 
@@ -264,11 +305,55 @@ export default function CheckoutPage() {
                 ))}
               </div>
 
+              <div className="border-t pt-4 mb-4">
+                {appliedPromo ? (
+                  <div className="flex items-center justify-between text-sm bg-green-50 border border-green-200 text-green-800 rounded px-3 py-2">
+                    <span>Code <strong>{appliedPromo}</strong> appliqué</span>
+                    <button type="button" onClick={removePromo} className="underline">
+                      Retirer
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={promoInput}
+                        onChange={(e) => setPromoInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            applyPromo();
+                          }
+                        }}
+                        placeholder="Code promo"
+                        className="flex-1 min-w-0 border border-gray-300 rounded px-3 py-2 text-sm uppercase focus:outline-none focus:border-primary"
+                      />
+                      <button
+                        type="button"
+                        onClick={applyPromo}
+                        disabled={promoLoading || !promoInput.trim()}
+                        className="px-4 py-2 text-sm border border-primary text-primary rounded hover:bg-primary hover:text-white transition-colors disabled:opacity-50"
+                      >
+                        {promoLoading ? '...' : 'Appliquer'}
+                      </button>
+                    </div>
+                    {promoError && <p className="text-sm text-red-600 mt-2">{promoError}</p>}
+                  </>
+                )}
+              </div>
+
               <div className="border-t pt-4 space-y-2">
                 <div className="flex justify-between text-gray-600">
                   <span>Sous-total</span>
                   <span>€{totalPrice.toFixed(2)}</span>
                 </div>
+                {discountAmount > 0 && (
+                  <div className="flex justify-between text-green-700">
+                    <span>Réduction</span>
+                    <span>-€{discountAmount.toFixed(2)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-gray-600">
                   <span>Livraison</span>
                   <span>{shippingCost === 0 ? 'Gratuit' : `€${shippingCost.toFixed(2)}`}</span>

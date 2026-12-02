@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { storePendingOrder } from '@/lib/orderStore';
+import { computePricing } from '@/lib/pricing';
 
 // SumUp API configuration
 const SUMUP_API_URL = 'https://api.sumup.com/v0.1';
 
 interface CheckoutItem {
-  name: string;
+  bookId: string;
   quantity: number;
-  price: number;
 }
 
 interface CustomerInfo {
@@ -24,14 +24,21 @@ interface CustomerInfo {
 interface CheckoutRequest {
   items: CheckoutItem[];
   customerInfo: CustomerInfo;
-  totalAmount: number;
-  shippingCost: number;
+  promoCode?: string;
 }
 
 export async function POST(request: NextRequest) {
   try {
     const body: CheckoutRequest = await request.json();
-    const { items, customerInfo, totalAmount, shippingCost } = body;
+    const { items: requestedItems, customerInfo, promoCode } = body;
+
+    // Prix, remise et livraison recalculés côté serveur (le navigateur n'est pas fiable)
+    const priced = computePricing(requestedItems, customerInfo?.country, promoCode);
+    if (!priced.ok) {
+      return NextResponse.json({ error: priced.error }, { status: 400 });
+    }
+    const { items, totalAmount, shippingCost, discountAmount } = priced.pricing;
+    const appliedPromo = priced.pricing.promoCode;
 
     // Get SumUp API key from environment variables
     const sumupApiKey = process.env.SUMUP_API_KEY;
@@ -102,6 +109,8 @@ export async function POST(request: NextRequest) {
       customerInfo,
       totalAmount,
       shippingCost,
+      discountAmount,
+      promoCode: appliedPromo,
       createdAt: new Date(),
       checkoutId: sumupData.id,
     });

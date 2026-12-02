@@ -25,14 +25,16 @@ interface OrderEmailData {
   customerInfo: CustomerInfo;
   totalAmount: number;
   shippingCost: number;
+  discountAmount?: number;
+  promoCode?: string;
 }
 
 const MERCHANT_EMAIL = process.env.MERCHANT_EMAIL || 'contact@cerisesdhiver.fr';
 const FROM_EMAIL = process.env.FROM_EMAIL || 'commandes@cerisesdhiver.fr';
 
 export async function sendCustomerConfirmationEmail(orderData: OrderEmailData) {
-  const { reference, items, customerInfo, totalAmount, shippingCost } = orderData;
-  const subtotal = totalAmount - shippingCost;
+  const { reference, items, customerInfo, totalAmount, shippingCost, discountAmount = 0, promoCode } = orderData;
+  const subtotal = totalAmount - shippingCost + discountAmount;
 
   const itemsHtml = items
     .map(
@@ -82,6 +84,10 @@ export async function sendCustomerConfirmationEmail(orderData: OrderEmailData) {
             <td colspan="2" style="padding: 12px; text-align: right;">Sous-total :</td>
             <td style="padding: 12px; text-align: right;">€${subtotal.toFixed(2)}</td>
           </tr>
+          ${promoCode ? `<tr>
+            <td colspan="2" style="padding: 12px; text-align: right;">Code promo ${promoCode} :</td>
+            <td style="padding: 12px; text-align: right;">${discountAmount > 0 ? `-€${discountAmount.toFixed(2)}` : 'Livraison offerte'}</td>
+          </tr>` : ''}
           <tr>
             <td colspan="2" style="padding: 12px; text-align: right;">Livraison :</td>
             <td style="padding: 12px; text-align: right;">${shippingCost === 0 ? 'Gratuit' : `€${shippingCost.toFixed(2)}`}</td>
@@ -138,8 +144,8 @@ export async function sendCustomerConfirmationEmail(orderData: OrderEmailData) {
 }
 
 export async function sendMerchantNotificationEmail(orderData: OrderEmailData) {
-  const { reference, items, customerInfo, totalAmount, shippingCost } = orderData;
-  const subtotal = totalAmount - shippingCost;
+  const { reference, items, customerInfo, totalAmount, shippingCost, discountAmount = 0, promoCode } = orderData;
+  const subtotal = totalAmount - shippingCost + discountAmount;
 
   const itemsHtml = items
     .map(
@@ -214,6 +220,10 @@ export async function sendMerchantNotificationEmail(orderData: OrderEmailData) {
               <td><strong>Sous-total :</strong></td>
               <td style="text-align: right;">€${subtotal.toFixed(2)}</td>
             </tr>
+            ${promoCode ? `<tr>
+              <td><strong>Code promo ${promoCode} :</strong></td>
+              <td style="text-align: right;">${discountAmount > 0 ? `-€${discountAmount.toFixed(2)}` : 'Livraison offerte'}</td>
+            </tr>` : ''}
             <tr>
               <td><strong>Frais de livraison :</strong></td>
               <td style="text-align: right;">${shippingCost === 0 ? 'Gratuit' : `€${shippingCost.toFixed(2)}`}</td>

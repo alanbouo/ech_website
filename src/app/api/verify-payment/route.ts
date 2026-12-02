@@ -64,6 +64,8 @@ export async function POST(request: NextRequest) {
       customerInfo: order.customerInfo,
       totalAmount: order.totalAmount,
       shippingCost: order.shippingCost,
+      discountAmount: order.discountAmount,
+      promoCode: order.promoCode,
     });
 
     console.log('Email results:', emailResults);

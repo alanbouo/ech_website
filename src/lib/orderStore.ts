@@ -24,6 +24,8 @@ export interface PendingOrder {
   customerInfo: CustomerInfo;
   totalAmount: number;
   shippingCost: number;
+  discountAmount?: number;
+  promoCode?: string;
   createdAt: Date;
   checkoutId?: string;
 }
