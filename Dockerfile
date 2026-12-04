@@ -38,6 +38,11 @@ RUN chown nextjs:nodejs .next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+# Commandes : monter un volume persistant sur /app/data
+RUN mkdir data
+RUN chown nextjs:nodejs data
+ENV ORDERS_DIR=/app/data/orders
+
 USER nextjs
 
 EXPOSE 3000

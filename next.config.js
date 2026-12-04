@@ -10,6 +10,10 @@ const securityHeaders = [
 const nextConfig = {
   output: 'standalone',
   poweredByHeader: false,
+  experimental: {
+    // Active src/instrumentation.ts (rattrapage des commandes)
+    instrumentationHook: true,
+  },
   images: {
     domains: ['localhost'],
     unoptimized: false,

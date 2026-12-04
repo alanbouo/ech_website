@@ -6,9 +6,14 @@ import { sendRefundEmail } from '@/lib/email';
 export async function POST(request: NextRequest) {
   try {
     // Verify secret key
+    // Pas de valeur par défaut : l'endpoint refuse si API_SECRET n'est pas configuré
+    const expectedSecret = process.env.API_SECRET;
+    if (!expectedSecret) {
+      console.error('API_SECRET is not configured');
+      return NextResponse.json({ error: 'Server misconfiguration' }, { status: 500 });
+    }
+
     const authHeader = request.headers.get('authorization');
-    const expectedSecret = process.env.API_SECRET || 'admin-secret-2024';
-    
     if (authHeader !== `Bearer ${expectedSecret}`) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }

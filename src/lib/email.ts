@@ -32,8 +32,29 @@ interface OrderEmailData {
 const MERCHANT_EMAIL = process.env.MERCHANT_EMAIL || 'contact@cerisesdhiver.fr';
 const FROM_EMAIL = process.env.FROM_EMAIL || 'commandes@cerisesdhiver.fr';
 
+// Échappe le HTML et convertit les retours à la ligne en <br> pour un affichage sûr
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/\r?\n/g, '<br>');
+}
+
+// Échappe toutes les chaînes d'un objet avant insertion dans le HTML d'un mail
+function escapeFields<T extends object>(data: T): T {
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [key, typeof value === 'string' ? escapeHtml(value) : value])
+  ) as T;
+}
+
 export async function sendCustomerConfirmationEmail(orderData: OrderEmailData) {
-  const { reference, items, customerInfo, totalAmount, shippingCost, discountAmount = 0, promoCode } = orderData;
+  const { reference, totalAmount, shippingCost, discountAmount = 0 } = orderData;
+  const items = orderData.items.map(escapeFields);
+  const customerInfo = escapeFields(orderData.customerInfo);
+  const promoCode = orderData.promoCode && escapeHtml(orderData.promoCode);
   const subtotal = totalAmount - shippingCost + discountAmount;
 
   const itemsHtml = items
@@ -125,10 +146,10 @@ export async function sendCustomerConfirmationEmail(orderData: OrderEmailData) {
   try {
     const { data, error } = await resend.emails.send({
       from: `Éditions Cerises d'Hiver <${FROM_EMAIL}>`,
-      to: customerInfo.email,
+      to: orderData.customerInfo.email,
       subject: `Confirmation de commande ${reference} - Éditions Cerises d'Hiver`,
       html,
-    });
+    }, { idempotencyKey: `order-customer/${reference}` });
 
     if (error) {
       console.error('Error sending customer email:', error);
@@ -144,7 +165,10 @@ export async function sendCustomerConfirmationEmail(orderData: OrderEmailData) {
 }
 
 export async function sendMerchantNotificationEmail(orderData: OrderEmailData) {
-  const { reference, items, customerInfo, totalAmount, shippingCost, discountAmount = 0, promoCode } = orderData;
+  const { reference, totalAmount, shippingCost, discountAmount = 0 } = orderData;
+  const items = orderData.items.map(escapeFields);
+  const customerInfo = escapeFields(orderData.customerInfo);
+  const promoCode = orderData.promoCode && escapeHtml(orderData.promoCode);
   const subtotal = totalAmount - shippingCost + discountAmount;
 
   const itemsHtml = items
@@ -245,7 +269,7 @@ export async function sendMerchantNotificationEmail(orderData: OrderEmailData) {
       to: MERCHANT_EMAIL,
       subject: `🛒 Nouvelle commande ${reference} - €${totalAmount.toFixed(2)}`,
       html,
-    });
+    }, { idempotencyKey: `order-merchant/${reference}` });
 
     if (error) {
       console.error('Error sending merchant email:', error);
@@ -285,7 +309,8 @@ interface RefundEmailData {
 }
 
 export async function sendRefundEmail(data: RefundEmailData) {
-  const { reference, customerEmail, customerFirstName, refundAmount, reason } = data;
+  const { customerEmail, refundAmount } = data;
+  const { reference, customerFirstName, reason } = escapeFields(data);
 
   const html = `
     <!DOCTYPE html>
@@ -340,7 +365,7 @@ export async function sendRefundEmail(data: RefundEmailData) {
     const { data: emailData, error } = await resend.emails.send({
       from: `Éditions Cerises d'Hiver <${FROM_EMAIL}>`,
       to: customerEmail,
-      subject: `Remboursement confirmé - Commande ${reference}`,
+      subject: `Remboursement confirmé - Commande ${data.reference}`,
       html,
     });
 
@@ -376,21 +401,22 @@ interface ShippingEmailData {
 }
 
 export async function sendShippingEmail(data: ShippingEmailData) {
-  const { reference, customerEmail, customerFirstName, trackingNumber, carrier, trackingUrl, estimatedDelivery } = data;
+  const { customerEmail, trackingUrl } = data;
+  const { reference, customerFirstName, trackingNumber, carrier, estimatedDelivery } = escapeFields(data);
 
   // Default tracking URLs for common carriers
   const getTrackingUrl = () => {
-    if (trackingUrl) return trackingUrl;
+    if (trackingUrl) return escapeHtml(trackingUrl);
     
     const carrierLower = carrier.toLowerCase();
     if (carrierLower.includes('colissimo') || carrierLower.includes('la poste')) {
-      return `https://www.laposte.fr/outils/suivre-vos-envois?code=${trackingNumber}`;
+      return `https://www.laposte.fr/outils/suivre-vos-envois?code=${encodeURIComponent(data.trackingNumber)}`;
     }
     if (carrierLower.includes('mondial relay')) {
-      return `https://www.mondialrelay.fr/suivi-de-colis/?numeroExpedition=${trackingNumber}`;
+      return `https://www.mondialrelay.fr/suivi-de-colis/?numeroExpedition=${encodeURIComponent(data.trackingNumber)}`;
     }
     if (carrierLower.includes('chronopost')) {
-      return `https://www.chronopost.fr/tracking-no-cms/suivi-page?liession=${trackingNumber}`;
+      return `https://www.chronopost.fr/tracking-no-cms/suivi-page?liession=${encodeURIComponent(data.trackingNumber)}`;
     }
     return null;
   };
@@ -462,7 +488,7 @@ export async function sendShippingEmail(data: ShippingEmailData) {
   const attachments = data.invoicePdf
     ? [
         {
-          filename: data.invoicePdf.filename || `facture-${reference}.pdf`,
+          filename: data.invoicePdf.filename || `facture-${data.reference}.pdf`,
           content: data.invoicePdf.content,
         },
       ]
@@ -472,7 +498,7 @@ export async function sendShippingEmail(data: ShippingEmailData) {
     const { data: emailData, error } = await resend.emails.send({
       from: `Éditions Cerises d'Hiver <${FROM_EMAIL}>`,
       to: customerEmail,
-      subject: `📦 Votre commande ${reference} a été expédiée !`,
+      subject: `📦 Votre commande ${data.reference} a été expédiée !`,
       html,
       attachments,
     });
@@ -509,19 +535,9 @@ interface InvoiceEmailData {
   };
 }
 
-// Échappe le HTML et convertit les retours à la ligne en <br> pour un affichage sûr
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-    .replace(/\r?\n/g, '<br>');
-}
-
 export async function sendInvoiceEmail(data: InvoiceEmailData) {
-  const { reference, customerEmail, customerFirstName, invoiceUrl, invoiceNumber, amount, issueDate, personalMessage } = data;
+  const { customerEmail, amount, personalMessage } = data;
+  const { reference, customerFirstName, invoiceUrl, invoiceNumber, issueDate } = escapeFields(data);
 
   const html = `
     <!DOCTYPE html>
@@ -612,7 +628,7 @@ export async function sendInvoiceEmail(data: InvoiceEmailData) {
   const attachments = data.invoicePdf
     ? [
         {
-          filename: data.invoicePdf.filename || `facture-${reference}.pdf`,
+          filename: data.invoicePdf.filename || `facture-${data.reference}.pdf`,
           content: data.invoicePdf.content,
         },
       ]
@@ -622,7 +638,7 @@ export async function sendInvoiceEmail(data: InvoiceEmailData) {
     const { data: emailData, error } = await resend.emails.send({
       from: `Éditions Cerises d'Hiver <${FROM_EMAIL}>`,
       to: customerEmail,
-      subject: `🧾 Votre facture${invoiceNumber ? ` ${invoiceNumber}` : ''} - Commande ${reference}`,
+      subject: `🧾 Votre facture${data.invoiceNumber ? ` ${data.invoiceNumber}` : ''} - Commande ${data.reference}`,
       html,
       attachments,
     });

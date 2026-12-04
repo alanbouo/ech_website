@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { storePendingOrder } from '@/lib/orderStore';
+import { saveOrder } from '@/lib/orderStore';
 import { computePricing } from '@/lib/pricing';
 
 // SumUp API configuration
@@ -31,6 +31,14 @@ export async function POST(request: NextRequest) {
   try {
     const body: CheckoutRequest = await request.json();
     const { items: requestedItems, customerInfo, promoCode } = body;
+
+    const requiredFields = ['firstName', 'lastName', 'email', 'address', 'city', 'postalCode', 'country'] as const;
+    const hasInvalidField =
+      requiredFields.some((field) => typeof customerInfo?.[field] !== 'string' || !customerInfo[field].trim()) ||
+      (customerInfo.phone !== undefined && typeof customerInfo.phone !== 'string');
+    if (hasInvalidField) {
+      return NextResponse.json({ error: 'Informations client incomplètes' }, { status: 400 });
+    }
 
     // Prix, remise et livraison recalculés côté serveur (le navigateur n'est pas fiable)
     const priced = computePricing(requestedItems, customerInfo?.country, promoCode);
@@ -76,6 +84,8 @@ export async function POST(request: NextRequest) {
         merchant_code: sumupMerchantCode,
         description: description.substring(0, 140),
         redirect_url: `${baseUrl}/checkout/success?reference=${checkoutReference}`,
+        // URL appelée par SumUp quand le statut du paiement change
+        return_url: `${baseUrl}/api/webhook/sumup`,
         // Enable hosted checkout to get the hosted_checkout_url in response
         hosted_checkout: { enabled: true },
       }),
@@ -102,8 +112,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Store the pending order for later email sending
-    storePendingOrder({
+    // Enregistrée avant la redirection : sans trace de la commande, pas de paiement
+    await saveOrder({
       reference: checkoutReference,
       items,
       customerInfo,
@@ -111,7 +121,7 @@ export async function POST(request: NextRequest) {
       shippingCost,
       discountAmount,
       promoCode: appliedPromo,
-      createdAt: new Date(),
+      createdAt: new Date().toISOString(),
       checkoutId: sumupData.id,
     });
 

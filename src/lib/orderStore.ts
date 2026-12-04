@@ -1,5 +1,7 @@
-// In-memory store for pending orders
-// In production, use a database like Redis or PostgreSQL
+// Stockage des commandes sur disque : un fichier JSON par commande.
+// En production, ORDERS_DIR doit pointer vers un volume persistant.
+import { promises as fs } from 'fs';
+import path from 'path';
 
 interface OrderItem {
   name: string;
@@ -18,7 +20,7 @@ interface CustomerInfo {
   country: string;
 }
 
-export interface PendingOrder {
+export interface Order {
   reference: string;
   items: OrderItem[];
   customerInfo: CustomerInfo;
@@ -26,31 +28,67 @@ export interface PendingOrder {
   shippingCost: number;
   discountAmount?: number;
   promoCode?: string;
-  createdAt: Date;
-  checkoutId?: string;
+  createdAt: string;
+  checkoutId: string;
+  paidAt?: string;
+  customerEmailSentAt?: string;
+  merchantEmailSentAt?: string;
 }
 
-// Simple in-memory store (orders expire after 1 hour)
-const pendingOrders = new Map<string, PendingOrder>();
+const REFERENCE_PATTERN = /^ECH-\d+-[a-z0-9]+$/;
 
-export function storePendingOrder(order: PendingOrder): void {
-  pendingOrders.set(order.reference, order);
-  
-  // Auto-cleanup after 1 hour
-  setTimeout(() => {
-    pendingOrders.delete(order.reference);
-  }, 60 * 60 * 1000);
+function ordersDir(): string {
+  return process.env.ORDERS_DIR || path.join(process.cwd(), 'data', 'orders');
 }
 
-export function getPendingOrder(reference: string): PendingOrder | undefined {
-  return pendingOrders.get(reference);
+function orderPath(reference: string): string {
+  return path.join(ordersDir(), `${reference}.json`);
 }
 
-export function deletePendingOrder(reference: string): boolean {
-  return pendingOrders.delete(reference);
+export async function saveOrder(order: Order): Promise<void> {
+  await fs.mkdir(ordersDir(), { recursive: true });
+  const target = orderPath(order.reference);
+  // Écriture puis renommage : jamais de fichier à moitié écrit
+  await fs.writeFile(`${target}.tmp`, JSON.stringify(order, null, 2), { mode: 0o600 });
+  await fs.rename(`${target}.tmp`, target);
 }
 
-export function getPendingOrderByCheckoutId(checkoutId: string): PendingOrder | undefined {
-  const orders = Array.from(pendingOrders.values());
-  return orders.find(order => order.checkoutId === checkoutId);
+export async function getOrder(reference: string): Promise<Order | undefined> {
+  if (!REFERENCE_PATTERN.test(reference)) return undefined;
+  try {
+    return JSON.parse(await fs.readFile(orderPath(reference), 'utf8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+export async function listOrders(): Promise<Order[]> {
+  let files: string[];
+  try {
+    files = await fs.readdir(ordersDir());
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+
+  const orders: Order[] = [];
+  for (const file of files.filter((f) => f.endsWith('.json'))) {
+    try {
+      const order = await getOrder(file.slice(0, -'.json'.length));
+      if (order) orders.push(order);
+    } catch (error) {
+      console.error('Unreadable order file:', file, error);
+    }
+  }
+  return orders;
+}
+
+export async function getOrderByCheckoutId(checkoutId: string): Promise<Order | undefined> {
+  return (await listOrders()).find((order) => order.checkoutId === checkoutId);
+}
+
+export async function deleteOrder(reference: string): Promise<void> {
+  if (!REFERENCE_PATTERN.test(reference)) return;
+  await fs.rm(orderPath(reference), { force: true });
 }
