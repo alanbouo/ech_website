@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fulfillOrder } from '@/lib/fulfillOrder';
+import { getOrder } from '@/lib/orderStore';
 
 export async function POST(request: NextRequest) {
   try {
@@ -12,7 +13,10 @@ export async function POST(request: NextRequest) {
     const result = await fulfillOrder(reference);
     console.log('Payment verification:', reference, result);
 
-    return NextResponse.json({ success: result.state === 'done', ...result });
+    // Le paiement peut être confirmé même si un mail reste à envoyer
+    const paid = Boolean((await getOrder(reference))?.paidAt);
+
+    return NextResponse.json({ success: result.state === 'done', paid, ...result });
   } catch (error) {
     console.error('Payment verification error:', error);
     return NextResponse.json(
